@@ -3,6 +3,7 @@ import {
   context,
   type Counter,
   type Histogram,
+  type Link,
   propagation,
   ROOT_CONTEXT,
   SpanKind,
@@ -46,6 +47,7 @@ import { kInitialized } from './symbols.ts'
 import {
   type ApiContext,
   type Config,
+  type ConsumedContextPropagation,
   type Hook,
   type KeySerializer,
   type ProcessContext,
@@ -80,6 +82,7 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
   #consumedKeySerializer: KeySerializer
   #beforeProduce: Hook
   #beforeProcess: Hook
+  #consumedContextPropagation: ConsumedContextPropagation
 
   /*
     IMPORTANT
@@ -99,6 +102,11 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
     this.#consumedKeySerializer = config.consumedKeySerializer || defaultKeySerialzier
     this.#beforeProduce = typeof config.beforeProduce === 'function' ? config.beforeProduce : noop
     this.#beforeProcess = typeof config.beforeProcess === 'function' ? config.beforeProcess : noop
+    this.#consumedContextPropagation = config.consumedContextPropagation ?? 'parent'
+
+    if (this.#consumedContextPropagation !== 'parent' && this.#consumedContextPropagation !== 'link') {
+      throw new UserError('The consumedContextPropagation option must be either "parent" or "link".')
+    }
 
     if (this._config.enabled) {
       this.#enable()
@@ -228,12 +236,24 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
       }
     }
 
+    let parentContext = propagatedContext
+    let links: Link[] | undefined
+
+    if (this.#consumedContextPropagation === 'link') {
+      parentContext = context.active()
+
+      const producerSpanContext = trace.getSpanContext(propagatedContext)
+      if (producerSpanContext && trace.isSpanContextValid(producerSpanContext)) {
+        links = [{ context: producerSpanContext }]
+      }
+    }
+
     ctx.span = this.tracer.startSpan(
       `process message from ${topic}`,
-      { kind: SpanKind.CONSUMER, attributes: spanAttributes },
-      propagatedContext
+      { kind: SpanKind.CONSUMER, attributes: spanAttributes, links },
+      parentContext
     )
-    ctx.activeContext = trace.setSpan(propagatedContext, ctx.span)
+    ctx.activeContext = trace.setSpan(parentContext, ctx.span)
 
     ctx.startTime = process.hrtime.bigint()
 

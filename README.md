@@ -92,13 +92,14 @@ await forEach(
 
 ### Configuration Options
 
-| Property                | Type       | Default     | Description                                                                                                        |
-| ----------------------- | ---------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
-| `enabled`               | `boolean`  | `true`      | If the instrumentation is enabled.                                                                                 |
-| `producedKeySerializer` | `Function` | `undefined` | A function to serialized produced keys before tracing them. This function must be synchronous.                     |
-| `consumedKeySerializer` | `Function` | `undefined` | A function to serialized consumed keys before tracing them. This function must be synchronous.                     |
-| beforeProduce           | `Function` | `undefined` | A function to customize a message before sending it to Kafka.This function must be synchronous.                    |
-| beforeProcess           | `Function` | `undefined` | A function to analyze a consumed message before pushing to the messages stream. This function must be synchronous. |
+| Property                     | Type       | Default     | Description                                                                                                                                                 |
+| ---------------------------- | ---------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`                    | `boolean`  | `true`      | If the instrumentation is enabled.                                                                                                                          |
+| `producedKeySerializer`      | `Function` | `undefined` | A function to serialized produced keys before tracing them. This function must be synchronous.                                                              |
+| `consumedKeySerializer`      | `Function` | `undefined` | A function to serialized consumed keys before tracing them. This function must be synchronous.                                                              |
+| beforeProduce                | `Function` | `undefined` | A function to customize a message before sending it to Kafka.This function must be synchronous.                                                             |
+| beforeProcess                | `Function` | `undefined` | A function to analyze a consumed message before pushing to the messages stream. This function must be synchronous.                                          |
+| `consumedContextPropagation` | `string`   | `'parent'`  | How the process span uses the trace context found in the consumed message headers. Must be `'parent'` or `'link'`. See [Consumer Traces](#consumer-traces). |
 
 ### Producer Trace
 
@@ -125,6 +126,10 @@ await forEach(
   - `messaging.kafka.message.key`: Message key (if present)
   - `messaging.kafka.message.tombstone`: `true` (if no value is present)
   - `error.type`: Error code (if present)
+- **Parent and links**: set by the `consumedContextPropagation` option.
+  - `'parent'` (default): the process span is a child of the producer span found in the message headers. It joins the producer's trace and inherits its sampling decision.
+  - `'link'`: the process span starts in the currently active context (as a child of the active span, if any) and gets a span link to the producer span when the message headers carry a valid trace context. Span links are the default way the [OpenTelemetry messaging semantic conventions](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/#consumer-spans) correlate producers and consumers.
+  - In both cases, spans created inside the function passed to `processWithTracing` are children of the process span.
 
 ## Metrics
 

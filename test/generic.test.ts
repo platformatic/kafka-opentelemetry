@@ -5,7 +5,7 @@ import {
   ATTR_SERVER_PORT
 } from '@opentelemetry/semantic-conventions/incubating'
 import { connectionsApiChannel, producerSendsChannel, stringSerializers } from '@platformatic/kafka'
-import { deepStrictEqual } from 'node:assert'
+import { deepStrictEqual, throws } from 'node:assert'
 import { test } from 'node:test'
 import { metricClientOperationDurationName } from '../src/attributes.ts'
 import { KafkaInstrumentation } from '../src/instrumentation.ts'
@@ -39,6 +39,13 @@ test('should protect access in the constructor', async () => {
   instance.disable()
   deepStrictEqual(connectionsApiChannel.hasSubscribers, false)
   deepStrictEqual(producerSendsChannel.hasSubscribers, false)
+})
+
+test('should validate the consumedContextPropagation option', () => {
+  throws(() => new KafkaInstrumentation({ enabled: false, consumedContextPropagation: 'child' as any }), {
+    code: 'PLT_KFK_USER',
+    message: 'The consumedContextPropagation option must be either "parent" or "link".'
+  })
 })
 
 test('should add and remove diagnostic channel subscriber', async () => {
