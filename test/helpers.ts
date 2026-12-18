@@ -8,7 +8,18 @@ import {
 import { NodeSDK } from '@opentelemetry/sdk-node'
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node'
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions'
-import { Admin, Consumer, Producer, sleep, type ConsumerOptions, type ProducerOptions } from '@platformatic/kafka'
+import {
+  Admin,
+  ConfigResourceTypes,
+  Consumer,
+  IncrementalAlterConfigOperationTypes,
+  Producer,
+  ShareConsumer,
+  sleep,
+  type ConsumerOptions,
+  type ProducerOptions,
+  type ShareConsumerOptions
+} from '@platformatic/kafka'
 import { randomUUID } from 'crypto'
 import { type TestContext } from 'node:test'
 import { KafkaInstrumentation } from '../src/instrumentation.ts'
@@ -38,6 +49,44 @@ export function createConsumer<Key = Buffer, Value = Buffer, HeaderKey = Buffer,
   }
 
   const consumer = new Consumer<Key, Value, HeaderKey, HeaderValue>(options)
+  t.after(() => consumer.close(true))
+
+  return consumer
+}
+
+export async function createShareConsumer<Key = Buffer, Value = Buffer, HeaderKey = Buffer, HeaderValue = Buffer> (
+  t: TestContext,
+  overrideOptions: Partial<ShareConsumerOptions<Key, Value, HeaderKey, HeaderValue>> = {}
+) {
+  const options: ShareConsumerOptions<Key, Value, HeaderKey, HeaderValue> = {
+    clientId: `test-share-consumer-${randomUUID()}`,
+    bootstrapBrokers,
+    groupId: `test-share-group-${randomUUID()}`,
+    maxWaitTime: 100,
+    ...overrideOptions
+  }
+
+  // A new share group starts from the end of the partitions, so it would skip the messages produced before it joins
+  const admin = new Admin({ clientId: `test-admin-${randomUUID()}`, bootstrapBrokers })
+  t.after(() => admin.close())
+
+  await admin.incrementalAlterConfigs({
+    resources: [
+      {
+        resourceType: ConfigResourceTypes.GROUP,
+        resourceName: options.groupId,
+        configs: [
+          {
+            name: 'share.auto.offset.reset',
+            configOperation: IncrementalAlterConfigOperationTypes.SET,
+            value: 'earliest'
+          }
+        ]
+      }
+    ]
+  })
+
+  const consumer = new ShareConsumer<Key, Value, HeaderKey, HeaderValue>(options)
   t.after(() => consumer.close(true))
 
   return consumer
