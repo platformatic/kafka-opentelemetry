@@ -177,6 +177,23 @@ This instrumentation automatically exports OpenTelemetry metrics to provide obse
   - `messaging.operation.name`: `process`
   - `error.type`: Error code (only present when processing fails)
 
+### Gauges
+
+#### `messaging.kafka.consumer.lag`
+
+- **Type**: Gauge
+- **Description**: Number of messages between the committed offset and the latest offset of a partition
+- **Unit**: `{message}`
+- **Attributes**:
+  - `messaging.system`: `kafka`
+  - `messaging.destination.name`: Topic name
+  - `messaging.destination.partition.id`: Partition ID
+  - `messaging.consumer.group.name`: Consumer group ID
+
+The lag is recorded every time the consumer computes it, so call `consumer.getLag()` or `consumer.startLagMonitoring()` to get values.
+Partitions with an unknown lag, because they are not assigned to the consumer or are excluded by the `partitions` option, are skipped.
+This metric is not part of the OpenTelemetry semantic conventions.
+
 ## Requirements
 
 - Node.js >= 22.14.0

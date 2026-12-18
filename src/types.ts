@@ -8,6 +8,7 @@ import {
   type GenericError,
   type Message,
   type MessageToProduce,
+  type Offsets,
   type Producer,
   type SendOptions
 } from '@platformatic/kafka'
@@ -46,9 +47,14 @@ export interface SendContextProperties {
   attributes: Attributes[]
 }
 
+export interface LagContextProperties {
+  lag: Offsets
+}
+
 export type ApiContext = ConnectionDiagnosticEvent<ApiContextProperties>
 export type SendContext = ClientDiagnosticEvent<Producer, SendContextProperties>
 export type ProcessContext = DiagnosticContext<ClientDiagnosticEvent<Consumer, ProcessContextProperties>>
+export type LagContext = ClientDiagnosticEvent<Consumer, LagContextProperties>
 
 export interface Config extends InstrumentationConfig {
   [kInitialized]?: boolean // This is set at runtime and not meant to be configured by the user
