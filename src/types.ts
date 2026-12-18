@@ -24,6 +24,7 @@ export type Processor<T = GenericMessage> = SyncProcessor<T> | CallbackProcessor
 
 export type KeySerializer = (key: unknown) => string
 export type Hook = (message: MessageToProduce<unknown, unknown, unknown, unknown> | GenericMessage, span: Span) => void
+export type ConsumedContextPropagation = 'parent' | 'link'
 
 export interface ProcessContextProperties<T = GenericMessage> {
   // TODO: Rename to payload in the next major release
@@ -58,4 +59,6 @@ export interface Config extends InstrumentationConfig {
 
   beforeProduce?: Hook
   beforeProcess?: Hook
+
+  consumedContextPropagation?: ConsumedContextPropagation
 }

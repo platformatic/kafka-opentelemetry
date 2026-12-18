@@ -1,4 +1,4 @@
-import { context, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api'
+import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api'
 import {
   ATTR_ERROR_TYPE,
   ATTR_MESSAGING_DESTINATION_NAME,
@@ -12,7 +12,7 @@ import {
   MESSAGING_SYSTEM_VALUE_KAFKA
 } from '@opentelemetry/semantic-conventions/incubating'
 import { AuthenticationError, MessagesStreamModes, stringDeserializers, stringSerializers } from '@platformatic/kafka'
-import { deepStrictEqual, ok, rejects, throws } from 'node:assert'
+import { deepStrictEqual, notStrictEqual, ok, rejects, throws } from 'node:assert'
 import { test } from 'node:test'
 import { metricConsumedMessagesName } from '../src/attributes.ts'
 import { processWithTracing } from '../src/process.ts'
@@ -480,6 +480,158 @@ test('should make the process span active in callback handlers', async t => {
   deepStrictEqual(handlerSpan.parentSpanContext?.spanId, consumerSpan.spanContext().spanId)
   deepStrictEqual(consumerSpan.parentSpanContext?.spanId, producerSpan.spanContext().spanId)
 })
+
+test('should make the process span a child of the producer span when consumedContextPropagation is parent', async t => {
+  const consumer = await createConsumer(t, { deserializers: stringDeserializers })
+  const producer = await createProducer(t, { serializers: stringSerializers })
+  const topic = await createTopic(t, true)
+
+  let activeSpanId: string | undefined
+
+  const { traceExporter } = await runWithTracing(
+    t,
+    async () => {
+      const tracer = trace.getTracer('test-consumer-parent')
+
+      // Produce outside of the root span, so that the producer span starts a different trace
+      await context.with(ROOT_CONTEXT, () => {
+        return producer.send({ messages: [{ topic, key: 'test-key', value: 'test-value', partition: 0 }] })
+      })
+
+      const stream = await consumer.consume({ topics: [topic], mode: MessagesStreamModes.EARLIEST, maxWaitTime: 100 })
+      const { value: message } = await stream[Symbol.asyncIterator]().next()
+      ok(message)
+
+      await processWithTracing(message, async () => {
+        activeSpanId = trace.getSpan(context.active())?.spanContext().spanId
+        tracer.startSpan('parent.manual-span').end()
+      })
+    },
+    { consumedContextPropagation: 'parent' }
+  )
+
+  const spans = traceExporter.getFinishedSpans()
+  const rootSpan = spans.find(span => span.name === 'root')
+  const producerSpan = spans.find(span => span.kind === SpanKind.PRODUCER)
+  const consumerSpan = spans.find(span => span.kind === SpanKind.CONSUMER)
+  const handlerSpan = spans.find(span => span.name === 'parent.manual-span')
+
+  ok(rootSpan)
+  ok(producerSpan)
+  ok(consumerSpan)
+  ok(handlerSpan)
+  notStrictEqual(producerSpan.spanContext().traceId, rootSpan.spanContext().traceId)
+  deepStrictEqual(consumerSpan.spanContext().traceId, producerSpan.spanContext().traceId)
+  deepStrictEqual(consumerSpan.parentSpanContext?.spanId, producerSpan.spanContext().spanId)
+  deepStrictEqual(consumerSpan.links, [])
+  deepStrictEqual(activeSpanId, consumerSpan.spanContext().spanId)
+  deepStrictEqual(handlerSpan.spanContext().traceId, consumerSpan.spanContext().traceId)
+  deepStrictEqual(handlerSpan.parentSpanContext?.spanId, consumerSpan.spanContext().spanId)
+})
+
+test('should link the process span to the producer span when consumedContextPropagation is link', async t => {
+  const consumer = await createConsumer(t, { deserializers: stringDeserializers })
+  const producer = await createProducer(t, { serializers: stringSerializers })
+  const topic = await createTopic(t, true)
+
+  let activeSpanId: string | undefined
+
+  const { traceExporter } = await runWithTracing(
+    t,
+    async () => {
+      const tracer = trace.getTracer('test-consumer-link')
+
+      // Produce outside of the root span, so that the producer span starts a different trace
+      await context.with(ROOT_CONTEXT, () => {
+        return producer.send({ messages: [{ topic, key: 'test-key', value: 'test-value', partition: 0 }] })
+      })
+
+      const stream = await consumer.consume({ topics: [topic], mode: MessagesStreamModes.EARLIEST, maxWaitTime: 100 })
+      const { value: message } = await stream[Symbol.asyncIterator]().next()
+      ok(message)
+
+      await processWithTracing(message, async () => {
+        activeSpanId = trace.getSpan(context.active())?.spanContext().spanId
+        tracer.startSpan('link.manual-span').end()
+      })
+    },
+    { consumedContextPropagation: 'link' }
+  )
+
+  const spans = traceExporter.getFinishedSpans()
+  const rootSpan = spans.find(span => span.name === 'root')
+  const producerSpan = spans.find(span => span.kind === SpanKind.PRODUCER)
+  const consumerSpan = spans.find(span => span.kind === SpanKind.CONSUMER)
+  const handlerSpan = spans.find(span => span.name === 'link.manual-span')
+
+  ok(rootSpan)
+  ok(producerSpan)
+  ok(consumerSpan)
+  ok(handlerSpan)
+  notStrictEqual(consumerSpan.spanContext().traceId, producerSpan.spanContext().traceId)
+  deepStrictEqual(consumerSpan.spanContext().traceId, rootSpan.spanContext().traceId)
+  deepStrictEqual(consumerSpan.parentSpanContext?.spanId, rootSpan.spanContext().spanId)
+  deepStrictEqual(consumerSpan.links.length, 1)
+  deepStrictEqual(consumerSpan.links[0].context.traceId, producerSpan.spanContext().traceId)
+  deepStrictEqual(consumerSpan.links[0].context.spanId, producerSpan.spanContext().spanId)
+  deepStrictEqual(activeSpanId, consumerSpan.spanContext().spanId)
+  deepStrictEqual(handlerSpan.spanContext().traceId, consumerSpan.spanContext().traceId)
+  deepStrictEqual(handlerSpan.parentSpanContext?.spanId, consumerSpan.spanContext().spanId)
+})
+
+test('should not add a link when consumedContextPropagation is link and the message has no trace context', async t => {
+  const { traceExporter } = await runWithTracing(
+    t,
+    async () => {
+      await processWithTracing(
+        { topic: 'test-topic', partition: 0, key: 'test-key', value: 'test-value', headers: new Map() },
+        () => {}
+      )
+    },
+    { consumedContextPropagation: 'link' }
+  )
+
+  const spans = traceExporter.getFinishedSpans()
+  const rootSpan = spans.find(span => span.name === 'root')
+  const consumerSpan = spans.find(span => span.kind === SpanKind.CONSUMER)
+
+  ok(rootSpan)
+  ok(consumerSpan)
+  deepStrictEqual(consumerSpan.parentSpanContext?.spanId, rootSpan.spanContext().spanId)
+  deepStrictEqual(consumerSpan.links, [])
+})
+
+for (const consumedContextPropagation of ['parent', 'link'] as const) {
+  test(`should pass the message baggage to the processor when consumedContextPropagation is ${consumedContextPropagation}`, async t => {
+    const consumer = await createConsumer(t, { deserializers: stringDeserializers })
+    const producer = await createProducer(t, { serializers: stringSerializers })
+    const topic = await createTopic(t, true)
+
+    let baggageValue: string | undefined
+
+    await runWithTracing(
+      t,
+      async () => {
+        const baggage = propagation.createBaggage({ 'test-baggage': { value: 'test-baggage-value' } })
+
+        await context.with(propagation.setBaggage(ROOT_CONTEXT, baggage), () => {
+          return producer.send({ messages: [{ topic, key: 'test-key', value: 'test-value', partition: 0 }] })
+        })
+
+        const stream = await consumer.consume({ topics: [topic], mode: MessagesStreamModes.EARLIEST, maxWaitTime: 100 })
+        const { value: message } = await stream[Symbol.asyncIterator]().next()
+        ok(message)
+
+        await processWithTracing(message, async () => {
+          baggageValue = propagation.getActiveBaggage()?.getEntry('test-baggage')?.value
+        })
+      },
+      { consumedContextPropagation }
+    )
+
+    deepStrictEqual(baggageValue, 'test-baggage-value')
+  })
+}
 
 test('should pass sync callback processor errors to the callback', async () => {
   const error = new Error('KABOOM!')
