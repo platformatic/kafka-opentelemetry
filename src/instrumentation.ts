@@ -242,6 +242,11 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
     if (this.#consumedContextPropagation === 'link') {
       parentContext = context.active()
 
+      const baggage = propagation.getBaggage(propagatedContext)
+      if (baggage) {
+        parentContext = propagation.setBaggage(parentContext, baggage)
+      }
+
       const producerSpanContext = trace.getSpanContext(propagatedContext)
       if (producerSpanContext && trace.isSpanContextValid(producerSpanContext)) {
         links = [{ context: producerSpanContext }]

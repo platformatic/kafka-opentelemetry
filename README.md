@@ -129,7 +129,7 @@ await forEach(
 - **Parent and links**: set by the `consumedContextPropagation` option.
   - `'parent'` (default): the process span is a child of the producer span found in the message headers. It joins the producer's trace and inherits its sampling decision.
   - `'link'`: the process span starts in the currently active context (as a child of the active span, if any) and gets a span link to the producer span when the message headers carry a valid trace context. Span links are the default way the [OpenTelemetry messaging semantic conventions](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/#consumer-spans) correlate producers and consumers.
-  - In both cases, spans created inside the function passed to `processWithTracing` are children of the process span.
+  - In both cases, spans created inside the function passed to `processWithTracing` are children of the process span, and the baggage found in the message headers is active there.
 
 ## Metrics
 

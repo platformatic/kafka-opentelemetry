@@ -1,4 +1,4 @@
-import { context, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api'
+import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api'
 import {
   ATTR_ERROR_TYPE,
   ATTR_MESSAGING_DESTINATION_NAME,
@@ -600,6 +600,38 @@ test('should not add a link when consumedContextPropagation is link and the mess
   deepStrictEqual(consumerSpan.parentSpanContext?.spanId, rootSpan.spanContext().spanId)
   deepStrictEqual(consumerSpan.links, [])
 })
+
+for (const consumedContextPropagation of ['parent', 'link'] as const) {
+  test(`should pass the message baggage to the processor when consumedContextPropagation is ${consumedContextPropagation}`, async t => {
+    const consumer = await createConsumer(t, { deserializers: stringDeserializers })
+    const producer = await createProducer(t, { serializers: stringSerializers })
+    const topic = await createTopic(t, true)
+
+    let baggageValue: string | undefined
+
+    await runWithTracing(
+      t,
+      async () => {
+        const baggage = propagation.createBaggage({ 'test-baggage': { value: 'test-baggage-value' } })
+
+        await context.with(propagation.setBaggage(ROOT_CONTEXT, baggage), () => {
+          return producer.send({ messages: [{ topic, key: 'test-key', value: 'test-value', partition: 0 }] })
+        })
+
+        const stream = await consumer.consume({ topics: [topic], mode: MessagesStreamModes.EARLIEST, maxWaitTime: 100 })
+        const { value: message } = await stream[Symbol.asyncIterator]().next()
+        ok(message)
+
+        await processWithTracing(message, async () => {
+          baggageValue = propagation.getActiveBaggage()?.getEntry('test-baggage')?.value
+        })
+      },
+      { consumedContextPropagation }
+    )
+
+    deepStrictEqual(baggageValue, 'test-baggage-value')
+  })
+}
 
 test('should pass sync callback processor errors to the callback', async () => {
   const error = new Error('KABOOM!')
