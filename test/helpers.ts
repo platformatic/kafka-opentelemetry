@@ -6,7 +6,7 @@ import {
   PeriodicExportingMetricReader
 } from '@opentelemetry/sdk-metrics'
 import { NodeSDK } from '@opentelemetry/sdk-node'
-import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node'
+import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace'
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions'
 import { Admin, Consumer, Producer, sleep, type ConsumerOptions, type ProducerOptions } from '@platformatic/kafka'
 import { randomUUID } from 'crypto'
@@ -89,8 +89,8 @@ export async function runWithTracing (
 
   const sdk = new NodeSDK({
     resource: resourceFromAttributes({ [ATTR_SERVICE_NAME]: name, [ATTR_SERVICE_VERSION]: version }),
-    spanProcessors: [new SimpleSpanProcessor(traceExporter)],
-    metricReader: new PeriodicExportingMetricReader({ exporter: metricsExporter, exportIntervalMillis: 100 }),
+    spanProcessors: [new SimpleSpanProcessor({ exporter: traceExporter })],
+    metricReaders: [new PeriodicExportingMetricReader({ exporter: metricsExporter, exportIntervalMillis: 100 })],
     instrumentations: [instrumentation]
   })
 

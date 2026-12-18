@@ -21,19 +21,15 @@ npm install @platformatic/kafka-opentelemetry
 ### Basic Usage
 
 ```typescript
-import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node'
-import { registerInstrumentations } from '@opentelemetry/instrumentation'
+import { NodeSDK } from '@opentelemetry/sdk-node'
 import { KafkaInstrumentation, processWithTracing } from '@platformatic/kafka-opentelemetry'
 import { forEach } from 'hwp'
 
-// Initialize OpenTelemetry
-const provider = new NodeTracerProvider()
-provider.register()
-
-// Register the Kafka instrumentation
-registerInstrumentations({
+// Initialize OpenTelemetry and register the Kafka instrumentation
+const sdk = new NodeSDK({
   instrumentations: [new KafkaInstrumentation()]
 })
+sdk.start()
 
 import { Producer, Consumer } from '@platformatic/kafka'
 
