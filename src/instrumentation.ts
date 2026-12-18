@@ -27,6 +27,7 @@ import {
 } from '@opentelemetry/semantic-conventions/incubating'
 import {
   connectionsApiChannel,
+  createTracingChannel,
   type GenericError,
   MultipleErrors,
   producerSendsChannel,
@@ -46,6 +47,7 @@ import { kInitialized } from './symbols.ts'
 import {
   type ApiContext,
   type Config,
+  type HandleContext,
   type Hook,
   type KeySerializer,
   type ProcessContext,
@@ -68,6 +70,12 @@ export function defaultKeySerialzier (key: unknown): string {
 }
 
 function noop () {}
+
+// Published by MessagesStream.process. Created by name, as older versions of @platformatic/kafka do not export it.
+const consumerHandlesChannel = createTracingChannel<HandleContext>('consumer:handles')
+
+// context.attach() is available since @opentelemetry/api 1.10.0
+const attachableContext = context as typeof context & { attach?: (context: Context) => HandleContext['contextToken'] }
 
 export class KafkaInstrumentation extends InstrumentationBase<Config> {
   [kInitialized]: boolean = false
@@ -155,6 +163,13 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
       asyncStart: this.#onProcessingEnd.bind(this)
     })
 
+    // Subscribe to the handlers of MessagesStream.process
+    this.#subscribe('handler', consumerHandlesChannel, {
+      start: this.#onHandlerStart.bind(this),
+      end: this.#onHandlerEnd.bind(this),
+      asyncStart: this.#onProcessingEnd.bind(this)
+    })
+
     // Subscribe to producer events
     this.#subscribe('producer', producerSendsChannel, {
       start: this.#onSendStart.bind(this),
@@ -165,6 +180,7 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
   #disable (): void {
     this.#unsubscribe('api', connectionsApiChannel)
     this.#unsubscribe('consumer', consumerProcessesChannel)
+    this.#unsubscribe('handler', consumerHandlesChannel)
     this.#unsubscribe('producer', producerSendsChannel)
   }
 
@@ -269,6 +285,16 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
     })
 
     this.#consumedMessagesCounter!.add(1, { ...ctx.attributes, ...errorAttributes })
+  }
+
+  // The handler runs between start and end, so the spans it creates are children of the process span
+  #onHandlerStart (ctx: HandleContext): void {
+    this.#onProcessingStart(ctx)
+    ctx.contextToken = attachableContext.attach?.(ctx.activeContext!)
+  }
+
+  #onHandlerEnd (ctx: HandleContext): void {
+    ctx.contextToken?.dispose()
   }
 
   #onSendStart (ctx: SendContext): void {

@@ -90,6 +90,29 @@ await forEach(
 ) // 16 is the concurrency level
 ```
 
+### Tracing `MessagesStream.process`
+
+The handlers of `MessagesStream.process` are traced with no wrapping: each message gets a process span, with the same
+attributes and parent as with `processWithTracing`. This needs a version of `@platformatic/kafka` which publishes the
+`plt:kafka:consumer:handles` diagnostic channel.
+
+```typescript
+const stream = await consumer.consume({ topics: ['my-topic'], autocommit: false })
+
+await stream.process(
+  async message => {
+    // Process the message here. Spans created in this function are children of the process span.
+  },
+  { concurrency: 16 }
+)
+```
+
+- Do not wrap these handlers with `processWithTracing`, or each message gets two spans and is counted twice.
+- Spans created in the handler are children of the process span when `@opentelemetry/api` is 1.10.0 or later and the
+  context manager supports `context.attach()`, like the `AsyncLocalStorageContextManager` of
+  `@opentelemetry/context-async-hooks` 2.11.0 and later. Otherwise the process span is still created, but it is not
+  active in the handler.
+
 ### Configuration Options
 
 | Property                | Type       | Default     | Description                                                                                                        |

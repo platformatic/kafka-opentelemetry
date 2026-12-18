@@ -49,6 +49,7 @@ export interface SendContextProperties {
 export type ApiContext = ConnectionDiagnosticEvent<ApiContextProperties>
 export type SendContext = ClientDiagnosticEvent<Producer, SendContextProperties>
 export type ProcessContext = DiagnosticContext<ClientDiagnosticEvent<Consumer, ProcessContextProperties>>
+export type HandleContext = ProcessContext & { contextToken?: { dispose (): void } }
 
 export interface Config extends InstrumentationConfig {
   [kInitialized]?: boolean // This is set at runtime and not meant to be configured by the user
