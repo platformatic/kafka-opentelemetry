@@ -1,6 +1,9 @@
 import { SpanKind, SpanStatusCode } from '@opentelemetry/api'
 import {
   ATTR_ERROR_TYPE,
+  ATTR_EXCEPTION_MESSAGE,
+  ATTR_EXCEPTION_TYPE,
+  ATTR_MESSAGING_CLIENT_ID,
   ATTR_MESSAGING_DESTINATION_NAME,
   ATTR_MESSAGING_DESTINATION_PARTITION_ID,
   ATTR_MESSAGING_KAFKA_MESSAGE_KEY,
@@ -60,6 +63,7 @@ test('should trace each produced message', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'send',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CLIENT_ID]: producer.clientId,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key1',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_SEND
   })
@@ -72,6 +76,8 @@ test('should trace each produced message', async t => {
     [ATTR_MESSAGING_SYSTEM]: 'kafka',
     [ATTR_MESSAGING_OPERATION_NAME]: 'send',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CLIENT_ID]: producer.clientId,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key2',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_SEND,
     [ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE]: 'true'
@@ -146,6 +152,7 @@ test('should trace each failed produce', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'send',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CLIENT_ID]: producer.clientId,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key1',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_SEND,
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
@@ -159,11 +166,19 @@ test('should trace each failed produce', async t => {
     [ATTR_MESSAGING_SYSTEM]: 'kafka',
     [ATTR_MESSAGING_OPERATION_NAME]: 'send',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CLIENT_ID]: producer.clientId,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key2',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_SEND,
     [ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE]: 'true',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
   })
+
+  for (const span of producerSpans) {
+    deepStrictEqual(span.events.length, 1)
+    deepStrictEqual(span.events[0].name, 'exception')
+    deepStrictEqual(span.events[0].attributes?.[ATTR_EXCEPTION_TYPE], 'PLT_KFK_USER')
+    deepStrictEqual(span.events[0].attributes?.[ATTR_EXCEPTION_MESSAGE], span.status.message)
+  }
 
   const metrics = metricsExporter.getMetrics()
 
@@ -177,6 +192,32 @@ test('should trace each failed produce', async t => {
   deepStrictEqual(sentMessages?.dataPoints[0].attributes[ATTR_ERROR_TYPE], 'PLT_KFK_USER')
   deepStrictEqual(sentMessages?.dataPoints[1].value, 1)
   deepStrictEqual(sentMessages?.dataPoints[1].attributes[ATTR_ERROR_TYPE], 'PLT_KFK_USER')
+})
+
+test('should trace the partition chosen by the partitioner', async t => {
+  const producer = await createProducer(t, { serializers: stringSerializers })
+  const topic = await createTopic(t, true, 2)
+
+  const { traceExporter } = await runWithTracing(t, async () => {
+    await producer.send({ messages: [{ topic, key: 'test-key1', value: 'test-value' }], partitioner: () => 1 })
+
+    const result = await producer.send({
+      messages: [
+        { topic, key: 'test-key2', value: 'test-value' },
+        { topic, key: 'test-key3', value: 'test-value' }
+      ],
+      partitioner: message => (message.key === 'test-key2' ? 0 : 1)
+    })
+
+    deepStrictEqual(result.offsets?.map(({ partition }) => partition).sort(), [0, 1])
+  })
+
+  const producerSpans = traceExporter.getFinishedSpans().filter(span => span.kind === SpanKind.PRODUCER)
+
+  deepStrictEqual(producerSpans.length, 3)
+  deepStrictEqual(producerSpans[0].attributes[ATTR_MESSAGING_DESTINATION_PARTITION_ID], '1')
+  deepStrictEqual(producerSpans[1].attributes[ATTR_MESSAGING_DESTINATION_PARTITION_ID], undefined)
+  deepStrictEqual(producerSpans[2].attributes[ATTR_MESSAGING_DESTINATION_PARTITION_ID], undefined)
 })
 
 test('should allow customization via hooks', async t => {

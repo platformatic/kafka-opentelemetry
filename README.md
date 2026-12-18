@@ -108,10 +108,12 @@ await forEach(
   - `messaging.operation.name`: `send`
   - `messaging.operation.type`: `send`
   - `messaging.destination.name`: Topic name
-  - `messaging.destination.partition.id`: Partition number (if specified)
+  - `messaging.destination.partition.id`: Partition number (if specified, or if the send wrote the topic to a single partition)
+  - `messaging.client.id`: Producer client ID
   - `messaging.kafka.message.key`: Message key (if present)
   - `messaging.kafka.message.tombstone`: `true` (if no value is present)
   - `error.type`: Error code (if present)
+- **Events**: `exception` with the error (if sending fails)
 
 ### Consumer Traces
 
@@ -122,9 +124,12 @@ await forEach(
   - `messaging.operation.type`: `process`
   - `messaging.destination.name`: Topic name
   - `messaging.destination.partition.id`: Partition number (if specified)
+  - `messaging.consumer.group.name`: Consumer group ID
+  - `messaging.kafka.offset`: Message offset
   - `messaging.kafka.message.key`: Message key (if present)
   - `messaging.kafka.message.tombstone`: `true` (if no value is present)
   - `error.type`: Error code (if present)
+- **Events**: `exception` with the error (if processing fails)
 
 ## Metrics
 
@@ -150,6 +155,7 @@ This instrumentation automatically exports OpenTelemetry metrics to provide obse
   - `messaging.operation.name`: `process`
   - `messaging.destination.name`: Topic name
   - `messaging.destination.partition.id`: Partition ID
+  - `messaging.consumer.group.name`: Consumer group ID
   - `error.type`: Error code (only present when processing fails)
 
 ### Duration Histograms
@@ -175,6 +181,7 @@ This instrumentation automatically exports OpenTelemetry metrics to provide obse
 - **Attributes**:
   - `messaging.system`: `kafka`
   - `messaging.operation.name`: `process`
+  - `messaging.consumer.group.name`: Consumer group ID
   - `error.type`: Error code (only present when processing fails)
 
 ## Requirements

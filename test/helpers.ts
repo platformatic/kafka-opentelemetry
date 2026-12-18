@@ -59,14 +59,14 @@ export function createProducer<Key = Buffer, Value = Buffer, HeaderKey = Buffer,
   return producer
 }
 
-export async function createTopic (t: TestContext, create: boolean = false) {
+export async function createTopic (t: TestContext, create: boolean = false, partitions: number = 1) {
   const topic = `test-topic-${randomUUID()}`
 
   if (create) {
     const admin = new Admin({ clientId: `test-admin-${randomUUID()}`, bootstrapBrokers })
     t.after(() => admin.close())
 
-    await admin.createTopics({ topics: [topic] })
+    await admin.createTopics({ topics: [topic], partitions })
   }
 
   return topic

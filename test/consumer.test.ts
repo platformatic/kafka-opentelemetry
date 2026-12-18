@@ -1,10 +1,14 @@
 import { context, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api'
 import {
   ATTR_ERROR_TYPE,
+  ATTR_EXCEPTION_MESSAGE,
+  ATTR_EXCEPTION_TYPE,
+  ATTR_MESSAGING_CONSUMER_GROUP_NAME,
   ATTR_MESSAGING_DESTINATION_NAME,
   ATTR_MESSAGING_DESTINATION_PARTITION_ID,
   ATTR_MESSAGING_KAFKA_MESSAGE_KEY,
   ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE,
+  ATTR_MESSAGING_KAFKA_OFFSET,
   ATTR_MESSAGING_OPERATION_NAME,
   ATTR_MESSAGING_OPERATION_TYPE,
   ATTR_MESSAGING_SYSTEM,
@@ -14,7 +18,7 @@ import {
 import { AuthenticationError, MessagesStreamModes, stringDeserializers, stringSerializers } from '@platformatic/kafka'
 import { deepStrictEqual, ok, rejects, throws } from 'node:assert'
 import { test } from 'node:test'
-import { metricConsumedMessagesName } from '../src/attributes.ts'
+import { metricConsumedMessagesName, metricProcessDurationName } from '../src/attributes.ts'
 import { processWithTracing } from '../src/process.ts'
 import { name, version } from '../src/version.ts'
 import { createConsumer, createProducer, createTopic, runWithTracing } from './helpers.ts'
@@ -87,6 +91,8 @@ test('should trace each consumed message (sync function)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 0,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key1',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS
   })
@@ -100,6 +106,8 @@ test('should trace each consumed message (sync function)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 1,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key2',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS
   })
@@ -113,6 +121,8 @@ test('should trace each consumed message (sync function)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 2,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key3',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE]: 'true'
@@ -131,6 +141,7 @@ test('should trace each consumed message (sync function)', async t => {
     [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0'
   })
 })
@@ -203,6 +214,8 @@ test('should trace each consumed message (resolved promise)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 0,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key1',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS
   })
@@ -216,6 +229,8 @@ test('should trace each consumed message (resolved promise)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 1,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key2',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS
   })
@@ -229,6 +244,8 @@ test('should trace each consumed message (resolved promise)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 2,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key3',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE]: 'true'
@@ -247,8 +264,13 @@ test('should trace each consumed message (resolved promise)', async t => {
     [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0'
   })
+
+  const processDuration = kafkaMetrics?.metrics.find(metric => metric.descriptor.name === metricProcessDurationName)
+
+  deepStrictEqual(processDuration?.dataPoints[0].attributes[ATTR_MESSAGING_CONSUMER_GROUP_NAME], consumer.groupId)
 })
 
 test('should trace each consumed message (callback)', async t => {
@@ -326,6 +348,8 @@ test('should trace each consumed message (callback)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 0,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key1',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS
   })
@@ -339,6 +363,8 @@ test('should trace each consumed message (callback)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 1,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key2',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS
   })
@@ -352,6 +378,8 @@ test('should trace each consumed message (callback)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 2,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key3',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE]: 'true'
@@ -370,6 +398,7 @@ test('should trace each consumed message (callback)', async t => {
     [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0'
   })
 })
@@ -580,6 +609,8 @@ test('should trace each failed processing (sync function)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 0,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key1',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_ERROR_TYPE]: 'PLT_KFK_AUTHENTICATION'
@@ -594,6 +625,8 @@ test('should trace each failed processing (sync function)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 1,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key2',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
@@ -608,11 +641,22 @@ test('should trace each failed processing (sync function)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 2,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key3',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE]: 'true',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
   })
+
+  for (const span of consumerSpans) {
+    deepStrictEqual(span.events.length, 1)
+    deepStrictEqual(span.events[0].name, 'exception')
+    deepStrictEqual(span.events[0].attributes?.[ATTR_EXCEPTION_MESSAGE], 'KABOOM!')
+  }
+
+  deepStrictEqual(consumerSpans[0].events[0].attributes?.[ATTR_EXCEPTION_TYPE], 'PLT_KFK_AUTHENTICATION')
+  deepStrictEqual(consumerSpans[1].events[0].attributes?.[ATTR_EXCEPTION_TYPE], 'Error')
 
   const metrics = metricsExporter.getMetrics()
 
@@ -627,6 +671,7 @@ test('should trace each failed processing (sync function)', async t => {
     [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_AUTHENTICATION'
   })
@@ -635,6 +680,7 @@ test('should trace each failed processing (sync function)', async t => {
     [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
   })
@@ -712,6 +758,8 @@ test('should trace each failed processing (rejected promise)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 0,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key1',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_ERROR_TYPE]: 'PLT_KFK_AUTHENTICATION'
@@ -726,6 +774,8 @@ test('should trace each failed processing (rejected promise)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 1,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key2',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
@@ -740,11 +790,22 @@ test('should trace each failed processing (rejected promise)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 2,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key3',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE]: 'true',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
   })
+
+  for (const span of consumerSpans) {
+    deepStrictEqual(span.events.length, 1)
+    deepStrictEqual(span.events[0].name, 'exception')
+    deepStrictEqual(span.events[0].attributes?.[ATTR_EXCEPTION_MESSAGE], 'KABOOM!')
+  }
+
+  deepStrictEqual(consumerSpans[0].events[0].attributes?.[ATTR_EXCEPTION_TYPE], 'PLT_KFK_AUTHENTICATION')
+  deepStrictEqual(consumerSpans[1].events[0].attributes?.[ATTR_EXCEPTION_TYPE], 'Error')
 
   const metrics = metricsExporter.getMetrics()
 
@@ -759,6 +820,7 @@ test('should trace each failed processing (rejected promise)', async t => {
     [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_AUTHENTICATION'
   })
@@ -767,6 +829,7 @@ test('should trace each failed processing (rejected promise)', async t => {
     [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
   })
@@ -847,6 +910,8 @@ test('should trace each failed processing (callback with error)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 0,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key1',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_ERROR_TYPE]: 'PLT_KFK_AUTHENTICATION'
@@ -861,6 +926,8 @@ test('should trace each failed processing (callback with error)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 1,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key2',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
@@ -875,11 +942,22 @@ test('should trace each failed processing (callback with error)', async t => {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
+    [ATTR_MESSAGING_KAFKA_OFFSET]: 2,
     [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: 'test-key3',
     [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
     [ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE]: 'true',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
   })
+
+  for (const span of consumerSpans) {
+    deepStrictEqual(span.events.length, 1)
+    deepStrictEqual(span.events[0].name, 'exception')
+    deepStrictEqual(span.events[0].attributes?.[ATTR_EXCEPTION_MESSAGE], 'KABOOM!')
+  }
+
+  deepStrictEqual(consumerSpans[0].events[0].attributes?.[ATTR_EXCEPTION_TYPE], 'PLT_KFK_AUTHENTICATION')
+  deepStrictEqual(consumerSpans[1].events[0].attributes?.[ATTR_EXCEPTION_TYPE], 'Error')
 
   const metrics = metricsExporter.getMetrics()
 
@@ -894,6 +972,7 @@ test('should trace each failed processing (callback with error)', async t => {
     [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_AUTHENTICATION'
   })
@@ -902,6 +981,7 @@ test('should trace each failed processing (callback with error)', async t => {
     [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
     [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: consumer.groupId,
     [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
     [ATTR_ERROR_TYPE]: 'PLT_KFK_USER'
   })

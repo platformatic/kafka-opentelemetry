@@ -12,10 +12,13 @@ import {
 import { InstrumentationBase } from '@opentelemetry/instrumentation'
 import {
   ATTR_ERROR_TYPE,
+  ATTR_MESSAGING_CLIENT_ID,
+  ATTR_MESSAGING_CONSUMER_GROUP_NAME,
   ATTR_MESSAGING_DESTINATION_NAME,
   ATTR_MESSAGING_DESTINATION_PARTITION_ID,
   ATTR_MESSAGING_KAFKA_MESSAGE_KEY,
   ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE,
+  ATTR_MESSAGING_KAFKA_OFFSET,
   ATTR_MESSAGING_OPERATION_NAME,
   ATTR_MESSAGING_OPERATION_TYPE,
   ATTR_MESSAGING_SYSTEM,
@@ -28,6 +31,7 @@ import {
 import {
   connectionsApiChannel,
   type GenericError,
+  type MessageConsumerMetadata,
   MultipleErrors,
   producerSendsChannel,
   protocolAPIsById,
@@ -214,6 +218,12 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
       [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: partition.toString()
     }
 
+    const consumerMetadata = ctx.message.metadata?.consumer as MessageConsumerMetadata | undefined
+
+    if (consumerMetadata?.groupId) {
+      ctx.attributes[ATTR_MESSAGING_CONSUMER_GROUP_NAME] = consumerMetadata.groupId
+    }
+
     const spanAttributes: Record<string, string> = {
       ...ctx.attributes,
       [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS
@@ -233,6 +243,11 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
       { kind: SpanKind.CONSUMER, attributes: spanAttributes },
       propagatedContext
     )
+
+    if (typeof ctx.message.offset === 'bigint') {
+      ctx.span.setAttribute(ATTR_MESSAGING_KAFKA_OFFSET, Number(ctx.message.offset))
+    }
+
     ctx.activeContext = trace.setSpan(propagatedContext, ctx.span)
 
     ctx.startTime = process.hrtime.bigint()
@@ -256,6 +271,7 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
       errorAttributes = { [ATTR_ERROR_TYPE]: errorType }
       span.setAttribute(ATTR_ERROR_TYPE, errorType!)
       span.setStatus({ code: SpanStatusCode.ERROR, message: errorMessage })
+      span.recordException(error)
     } else {
       span.setStatus({ code: SpanStatusCode.OK })
     }
@@ -265,6 +281,7 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
     this.#processDurationHistogram.record(duration, {
       [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
       [ATTR_MESSAGING_OPERATION_NAME]: 'process',
+      [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: ctx.attributes[ATTR_MESSAGING_CONSUMER_GROUP_NAME],
       [ATTR_ERROR_TYPE]: errorType
     })
 
@@ -274,6 +291,8 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
   #onSendStart (ctx: SendContext): void {
     ctx.spans = []
     ctx.attributes = []
+
+    const clientId = ctx.client.clientId
 
     for (const message of ctx.options.messages) {
       const attributes: Record<string, string> = {
@@ -290,6 +309,8 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
         ...attributes,
         [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_SEND
       }
+
+      spanAttributes[ATTR_MESSAGING_CLIENT_ID] = clientId
 
       if (typeof message.key !== 'undefined') {
         spanAttributes[ATTR_MESSAGING_KAFKA_MESSAGE_KEY] = this.#producedKeySerializer(message.key)
@@ -332,9 +353,25 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
       errorAttributes = { [ATTR_ERROR_TYPE]: errorType }
     }
 
+    // The result has offsets per partition, not per message: a partition is only known when its topic used just one
+    const partitions = new Map<string, number | undefined>()
+
+    for (const { topic, partition } of ctx.result?.offsets ?? []) {
+      if (!partitions.has(topic)) {
+        partitions.set(topic, partition)
+      } else if (partitions.get(topic) !== partition) {
+        partitions.set(topic, undefined)
+      }
+    }
+
     for (let i = 0; i < ctx.spans.length; i++) {
       const span = ctx.spans[i]
       const attributes = ctx.attributes[i]
+      const partition = partitions.get(attributes[ATTR_MESSAGING_DESTINATION_NAME] as string)
+
+      if (typeof partition === 'number' && typeof attributes[ATTR_MESSAGING_DESTINATION_PARTITION_ID] === 'undefined') {
+        span.setAttribute(ATTR_MESSAGING_DESTINATION_PARTITION_ID, partition.toString())
+      }
 
       if (error) {
         span.setAttribute(ATTR_ERROR_TYPE, errorType!)
@@ -342,6 +379,7 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
           code: SpanStatusCode.ERROR,
           message: errorMessage
         })
+        span.recordException(error)
       } else {
         span.setStatus({ code: SpanStatusCode.OK })
       }
