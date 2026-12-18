@@ -11,13 +11,24 @@ import {
   MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
   MESSAGING_SYSTEM_VALUE_KAFKA
 } from '@opentelemetry/semantic-conventions/incubating'
-import { AuthenticationError, MessagesStreamModes, stringDeserializers, stringSerializers } from '@platformatic/kafka'
-import { deepStrictEqual, ok, rejects, throws } from 'node:assert'
+import {
+  AuthenticationError,
+  createTracingChannel,
+  MessagesStreamModes,
+  stringDeserializers,
+  stringSerializers
+} from '@platformatic/kafka'
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from 'node:assert'
 import { test } from 'node:test'
 import { metricConsumedMessagesName } from '../src/attributes.ts'
 import { processWithTracing } from '../src/process.ts'
 import { name, version } from '../src/version.ts'
 import { createConsumer, createProducer, createTopic, runWithTracing } from './helpers.ts'
+
+function noop () {}
+
+// The process span is active in MessagesStream.process handlers with context.attach(), from @opentelemetry/api 1.10.0
+const skipWithoutAttach = { skip: typeof (context as { attach?: unknown }).attach !== 'function' }
 
 test('should trace each consumed message (sync function)', async t => {
   const consumer = await createConsumer(t, { deserializers: stringDeserializers })
@@ -973,4 +984,191 @@ test('should allow customization via hooks', async t => {
   deepStrictEqual(consumerSpans[0].attributes.custom, '1')
   deepStrictEqual(consumerSpans[1].attributes.custom, '2')
   deepStrictEqual(consumerSpans[2].attributes.custom, '3')
+})
+
+test('should trace each message handled by MessagesStream.process', async t => {
+  const consumer = await createConsumer(t, { deserializers: stringDeserializers })
+  const producer = await createProducer(t, { serializers: stringSerializers })
+  const topic = await createTopic(t, true)
+
+  const { traceExporter, metricsExporter } = await runWithTracing(t, async () => {
+    await producer.send({
+      messages: [
+        { topic, key: 'test-key1', value: 'test-value', partition: 0 },
+        { topic, key: 'test-key2', value: 'test-value', partition: 0 },
+        // Tombstone
+        { topic, key: 'test-key3', partition: 0 }
+      ]
+    })
+
+    const stream = await consumer.consume({
+      topics: [topic],
+      mode: MessagesStreamModes.EARLIEST,
+      maxWaitTime: 100,
+      autocommit: false
+    })
+
+    let handled = 0
+    await stream.process(async () => {
+      if (++handled === 3) {
+        stream.close(noop)
+      }
+    })
+  })
+
+  const spans = traceExporter.getFinishedSpans()
+  const producerSpans = spans.filter(span => span.kind === SpanKind.PRODUCER)
+  const consumerSpans = spans.filter(span => span.kind === SpanKind.CONSUMER)
+
+  deepStrictEqual(producerSpans.length, 3)
+  deepStrictEqual(consumerSpans.length, 3)
+
+  for (let i = 0; i < 3; i++) {
+    deepStrictEqual(consumerSpans[i].spanContext().traceId, producerSpans[i].spanContext().traceId)
+    deepStrictEqual(consumerSpans[i].parentSpanContext!.spanId, producerSpans[i].spanContext().spanId)
+    deepStrictEqual(consumerSpans[i].status.code, SpanStatusCode.OK)
+    deepStrictEqual(consumerSpans[i].attributes, {
+      [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
+      [ATTR_MESSAGING_OPERATION_NAME]: 'process',
+      [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+      [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+      [ATTR_MESSAGING_KAFKA_MESSAGE_KEY]: `test-key${i + 1}`,
+      [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
+      ...(i === 2 ? { [ATTR_MESSAGING_KAFKA_MESSAGE_TOMBSTONE]: 'true' } : {})
+    })
+  }
+
+  const kafkaMetrics = metricsExporter
+    .getMetrics()[0]
+    .scopeMetrics.find(scope => scope.scope.name === name && scope.scope.version === version)
+  const consumedMessages = kafkaMetrics?.metrics.find(metric => metric.descriptor.name === metricConsumedMessagesName)
+
+  deepStrictEqual(consumedMessages?.dataPoints.length, 1)
+  deepStrictEqual(consumedMessages?.dataPoints[0].value, 3)
+  deepStrictEqual(consumedMessages?.dataPoints[0].attributes, {
+    [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
+    [ATTR_MESSAGING_OPERATION_NAME]: 'process',
+    [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0'
+  })
+})
+
+test('should trace a failed handler of MessagesStream.process', async t => {
+  const consumer = await createConsumer(t, { deserializers: stringDeserializers })
+  const producer = await createProducer(t, { serializers: stringSerializers })
+  const topic = await createTopic(t, true)
+
+  const { traceExporter, metricsExporter } = await runWithTracing(t, async () => {
+    await producer.send({ messages: [{ topic, key: 'test-key', value: 'test-value', partition: 0 }] })
+
+    const stream = await consumer.consume({
+      topics: [topic],
+      mode: MessagesStreamModes.EARLIEST,
+      maxWaitTime: 100,
+      autocommit: false
+    })
+
+    await rejects(
+      stream.process(() => {
+        throw new AuthenticationError('KABOOM!')
+      }),
+      AuthenticationError
+    )
+  })
+
+  const consumerSpans = traceExporter.getFinishedSpans().filter(span => span.kind === SpanKind.CONSUMER)
+
+  deepStrictEqual(consumerSpans.length, 1)
+  deepStrictEqual(consumerSpans[0].status.code, SpanStatusCode.ERROR)
+  deepStrictEqual(consumerSpans[0].attributes[ATTR_ERROR_TYPE], 'PLT_KFK_AUTHENTICATION')
+
+  const kafkaMetrics = metricsExporter
+    .getMetrics()[0]
+    .scopeMetrics.find(scope => scope.scope.name === name && scope.scope.version === version)
+  const consumedMessages = kafkaMetrics?.metrics.find(metric => metric.descriptor.name === metricConsumedMessagesName)
+
+  deepStrictEqual(consumedMessages?.dataPoints.length, 1)
+  deepStrictEqual(consumedMessages?.dataPoints[0].attributes, {
+    [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
+    [ATTR_MESSAGING_OPERATION_NAME]: 'process',
+    [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+    [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: '0',
+    [ATTR_ERROR_TYPE]: 'PLT_KFK_AUTHENTICATION'
+  })
+})
+
+test('should make the process span active in MessagesStream.process handlers', skipWithoutAttach, async t => {
+  const consumer = await createConsumer(t, { deserializers: stringDeserializers })
+  const producer = await createProducer(t, { serializers: stringSerializers })
+  const topic = await createTopic(t, true)
+
+  let activeSpanId: string | undefined
+
+  const { traceExporter } = await runWithTracing(t, async () => {
+    const tracer = trace.getTracer('test-process-handler')
+
+    await producer.send({ messages: [{ topic, key: 'test-key', value: 'test-value', partition: 0 }] })
+
+    const stream = await consumer.consume({
+      topics: [topic],
+      mode: MessagesStreamModes.EARLIEST,
+      maxWaitTime: 100,
+      autocommit: false
+    })
+
+    await stream.process(async () => {
+      activeSpanId = trace.getSpan(context.active())?.spanContext().spanId
+
+      // The span is still active after an asynchronous operation
+      await new Promise(resolve => setImmediate(resolve))
+      const span = tracer.startSpan('process-handler.manual-span')
+      span.end()
+
+      stream.close(noop)
+    })
+  })
+
+  const spans = traceExporter.getFinishedSpans()
+  const producerSpan = spans.find(span => span.kind === SpanKind.PRODUCER)
+  const consumerSpan = spans.find(span => span.kind === SpanKind.CONSUMER)
+  const handlerSpan = spans.find(span => span.name === 'process-handler.manual-span')
+
+  ok(producerSpan)
+  ok(consumerSpan)
+  ok(handlerSpan)
+  deepStrictEqual(activeSpanId, consumerSpan.spanContext().spanId)
+  deepStrictEqual(handlerSpan.spanContext().traceId, consumerSpan.spanContext().traceId)
+  deepStrictEqual(handlerSpan.parentSpanContext?.spanId, consumerSpan.spanContext().spanId)
+  deepStrictEqual(consumerSpan.parentSpanContext?.spanId, producerSpan.spanContext().spanId)
+})
+
+test('should restore the active context after a MessagesStream.process handler', skipWithoutAttach, async t => {
+  // Publishes as MessagesStream.process does
+  const channel = createTracingChannel<object>('consumer:handles')
+  const message = { topic: 'test-topic', partition: 0, key: 'test-key', value: 'test-value', headers: new Map() }
+
+  let before: string | undefined
+  let inside: string | undefined
+  let after: string | undefined
+
+  const { traceExporter } = await runWithTracing(t, async () => {
+    before = trace.getSpan(context.active())?.spanContext().spanId
+
+    const handling = channel.tracePromise(
+      async () => {
+        inside = trace.getSpan(context.active())?.spanContext().spanId
+      },
+      { message }
+    )
+
+    after = trace.getSpan(context.active())?.spanContext().spanId
+    await handling
+  })
+
+  const consumerSpan = traceExporter.getFinishedSpans().find(span => span.kind === SpanKind.CONSUMER)
+
+  ok(consumerSpan)
+  ok(before)
+  strictEqual(inside, consumerSpan.spanContext().spanId)
+  strictEqual(after, before)
 })
