@@ -9,6 +9,7 @@ import {
   type Message,
   type MessageToProduce,
   type Producer,
+  type ProduceResult,
   type SendOptions
 } from '@platformatic/kafka'
 import { type kInitialized } from './symbols.ts'
@@ -42,6 +43,7 @@ export interface ApiContextProperties {
 export interface SendContextProperties {
   error?: GenericError
   options: SendOptions<unknown, unknown, unknown, unknown>
+  result?: ProduceResult
   spans: Span[]
   attributes: Attributes[]
 }
