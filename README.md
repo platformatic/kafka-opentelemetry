@@ -90,6 +90,48 @@ await forEach(
 ) // 16 is the concurrency level
 ```
 
+### Share Consumers
+
+`processWithTracing` also works with the messages of a `ShareConsumer` (share groups, which need `@platformatic/kafka` 2.21.0 or later and Apache Kafka 4.2 or later). The process span has the same attributes as with a `Consumer`, and it is a child of the producer span when the message carries the trace context.
+
+Each delivery of a message gets its own process span. A message which is released and delivered again gets another process span in the same trace.
+
+```typescript
+import { ShareConsumer } from '@platformatic/kafka'
+
+const consumer = new ShareConsumer({
+  groupId: 'my-share-group',
+  clientId: 'my-share-consumer',
+  bootstrapBrokers: ['localhost:9092']
+})
+
+const stream = await consumer.consume({ topics: ['my-topic'], acknowledgementMode: 'explicit' })
+
+for await (const message of stream) {
+  try {
+    await processWithTracing(message, async message => {
+      // Process the message here. Spans created in this function are children of the process span.
+    })
+
+    message.acknowledge('accept')
+  } catch {
+    message.acknowledge('release')
+  }
+}
+```
+
+The process span does not include the delivery count. You can add it with the `beforeProcess` hook:
+
+```typescript
+new KafkaInstrumentation({
+  beforeProcess (message, span) {
+    if ('deliveryCount' in message) {
+      span.setAttribute('delivery_count', message.deliveryCount as number)
+    }
+  }
+})
+```
+
 ### Configuration Options
 
 | Property                | Type       | Default     | Description                                                                                                        |
