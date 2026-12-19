@@ -2,6 +2,7 @@ export const metricConsumedMessagesName = 'messaging.client.consumed.messages'
 export const metricSentMessagesName = 'messaging.client.sent.messages'
 export const metricClientOperationDurationName = 'messaging.client.operation.duration'
 export const metricProcessDurationName = 'messaging.process.duration'
+export const metricConsumerLagName = 'messaging.kafka.consumer.lag'
 
 // These are histogram buckets for the duration of operations in seconds.
 // To facilitate transition, we chose to use the same in KafkaJS's OpenTelemetry instrumentation.

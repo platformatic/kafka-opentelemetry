@@ -2,6 +2,7 @@ import {
   type Context,
   context,
   type Counter,
+  type Gauge,
   type Histogram,
   propagation,
   ROOT_CONTEXT,
@@ -12,6 +13,7 @@ import {
 import { InstrumentationBase } from '@opentelemetry/instrumentation'
 import {
   ATTR_ERROR_TYPE,
+  ATTR_MESSAGING_CONSUMER_GROUP_NAME,
   ATTR_MESSAGING_DESTINATION_NAME,
   ATTR_MESSAGING_DESTINATION_PARTITION_ID,
   ATTR_MESSAGING_KAFKA_MESSAGE_KEY,
@@ -27,6 +29,7 @@ import {
 } from '@opentelemetry/semantic-conventions/incubating'
 import {
   connectionsApiChannel,
+  consumerLagChannel,
   type GenericError,
   MultipleErrors,
   producerSendsChannel,
@@ -38,6 +41,7 @@ import {
   durationHistograms,
   metricClientOperationDurationName,
   metricConsumedMessagesName,
+  metricConsumerLagName,
   metricProcessDurationName,
   metricSentMessagesName
 } from './attributes.ts'
@@ -48,6 +52,7 @@ import {
   type Config,
   type Hook,
   type KeySerializer,
+  type LagContext,
   type ProcessContext,
   type SendContext
 } from './types.ts'
@@ -76,10 +81,12 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
   #sentMessagesCounter!: Counter
   #clientDurationHistogram!: Histogram
   #processDurationHistogram!: Histogram
+  #consumerLagGauge!: Gauge
   #producedKeySerializer: KeySerializer
   #consumedKeySerializer: KeySerializer
   #beforeProduce: Hook
   #beforeProcess: Hook
+  #consumerLagSubscriber = this.#onConsumerLag.bind(this) as (message: unknown) => void
 
   /*
     IMPORTANT
@@ -119,6 +126,10 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
     })
     this.#processDurationHistogram = this.meter.createHistogram(metricProcessDurationName, {
       advice: { explicitBucketBoundaries: durationHistograms }
+    })
+    this.#consumerLagGauge = this.meter.createGauge(metricConsumerLagName, {
+      description: 'Number of messages between the committed offset and the latest offset of a partition.',
+      unit: '{message}'
     })
   }
 
@@ -160,12 +171,16 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
       start: this.#onSendStart.bind(this),
       asyncStart: this.#onSendEnd.bind(this)
     })
+
+    // Subscribe to consumer lag
+    consumerLagChannel.subscribe(this.#consumerLagSubscriber)
   }
 
   #disable (): void {
     this.#unsubscribe('api', connectionsApiChannel)
     this.#unsubscribe('consumer', consumerProcessesChannel)
     this.#unsubscribe('producer', producerSendsChannel)
+    consumerLagChannel.unsubscribe(this.#consumerLagSubscriber)
   }
 
   #subscribe<T extends object> (
@@ -349,6 +364,28 @@ export class KafkaInstrumentation extends InstrumentationBase<Config> {
       this.#sentMessagesCounter!.add(1, { ...attributes, ...errorAttributes })
 
       span.end()
+    }
+  }
+
+  #onConsumerLag (ctx: LagContext): void {
+    const groupName = ctx.client.groupId
+
+    for (const [topic, partitions] of ctx.lag) {
+      for (let partition = 0; partition < partitions.length; partition++) {
+        const lag = partitions[partition]
+
+        // Negative values mean the lag is unknown, for instance when the partition is not assigned to this consumer
+        if (lag < 0n) {
+          continue
+        }
+
+        this.#consumerLagGauge.record(Number(lag), {
+          [ATTR_MESSAGING_SYSTEM]: MESSAGING_SYSTEM_VALUE_KAFKA,
+          [ATTR_MESSAGING_DESTINATION_NAME]: topic,
+          [ATTR_MESSAGING_DESTINATION_PARTITION_ID]: partition.toString(),
+          [ATTR_MESSAGING_CONSUMER_GROUP_NAME]: groupName
+        })
+      }
     }
   }
 }
